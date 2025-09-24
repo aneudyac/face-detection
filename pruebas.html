@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Liveness Demo - MediaPipe</title>
+  <style>
+    body { font-family: sans-serif; text-align:center; background:#f5f5f5; }
+    video, canvas { border:1px solid #ccc; border-radius:8px; margin:10px; }
+    #status { margin:20px; font-size:18px; font-weight:bold; }
+    #challenge { margin:20px; font-size:20px; color:#0066cc; }
+  </style>
+</head>
+<body>
+  <h2>Face Liveness Detection (Demo)</h2>
+  <video id="video" width="480" height="360" autoplay playsinline muted></video>
+  <canvas id="canvas" width="480" height="360"></canvas>
+  <div id="challenge">Generando reto...</div>
+  <div id="status">Cargando modelo...</div>
+
+  <!-- MediaPipe FaceMesh -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <script>
+    const videoElement = document.getElementById('video');
+    const canvasElement = document.getElementById('canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const challengeDiv = document.getElementById('challenge');
+    const statusDiv = document.getElementById('status');
+
+    // Retos posibles
+    const challenges = [
+      { id:"left", text:"Gira la cabeza a la IZQUIERDA" },
+      { id:"right", text:"Gira la cabeza a la DERECHA" },
+      { id:"mouth", text:"Abre la BOCA" }
+    ];
+    let currentChallenge = null;
+    let success = false;
+
+    // Elegir un reto aleatorio
+    function pickChallenge() {
+      currentChallenge = challenges[Math.floor(Math.random()*challenges.length)];
+      challengeDiv.textContent = "Reto: " + currentChallenge.text;
+    }
+
+    // Lógica de verificación
+    function checkChallenge(landmarks) {
+      if (!currentChallenge) return false;
+
+      // Boca: distancia entre labio superior (13) e inferior (14)
+      if (currentChallenge.id === "mouth") {
+        const upperLip = landmarks[13];
+        const lowerLip = landmarks[14];
+        const mouthOpen = Math.abs(lowerLip.y - upperLip.y);
+        return mouthOpen > 0.04; // umbral a ajustar
+      }
+
+      // Cabeza izquierda/derecha: comparar posición de orejas (landmarks ~234, 454)
+      if (currentChallenge.id === "left" || currentChallenge.id === "right") {
+        const leftCheek = landmarks[234];  // lado izquierdo cara
+        const rightCheek = landmarks[454]; // lado derecho cara
+        const faceCenter = (leftCheek.x + rightCheek.x) / 2;
+        if (currentChallenge.id === "left") return faceCenter > 0.55;  // cabeza girada izq
+        if (currentChallenge.id === "right") return faceCenter < 0.45; // cabeza girada der
+      }
+
+      return false;
+    }
+
+    // Inicializar FaceMesh
+    const faceMesh = new FaceMesh({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    });
+    faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: true,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    faceMesh.onResults((results) => {
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+      if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+        for (const landmarks of results.multiFaceLandmarks) {
+          drawConnectors(canvasCtx, landmarks, FACEMESH_TESSELATION,
+            {color: '#C0C0C0', lineWidth: 0.5});
+          drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1});
+          
+          if (!success && checkChallenge(landmarks)) {
+            success = true;
+            statusDiv.textContent = "✅ Liveness confirmado";
+            challengeDiv.textContent = "";
+          }
+        }
+      }
+      canvasCtx.restore();
+    });
+
+    // Configurar cámara
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        await faceMesh.send({image: videoElement});
+      },
+      width: 480,
+      height: 360
+    });
+
+    // Iniciar
+    pickChallenge();
+    camera.start();
+    statusDiv.textContent = "Muestra tu rostro y realiza el reto...";
+  </script>
+</body>
+</html>

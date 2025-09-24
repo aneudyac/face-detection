@@ -1,0 +1,30 @@
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+
+    <script>
+
+      // you will need to install via 'npm install jsonwebtoken' or in your package.json
+
+const jwt = require("jsonwebtoken");
+
+const METABASE_SITE_URL = "https://bi.adagiorh.com";
+const METABASE_SECRET_KEY = "cd8dd7dc7462cf71596cf282693cc57eccf075b49dd28f612c61d909c9ca8e8d";
+
+const payload = {
+  resource: { dashboard: 1 },
+  params: {},
+  exp: Math.round(Date.now() / 1000) + (10 * 60) // 10 minute expiration
+};
+const token = jwt.sign(payload, METABASE_SECRET_KEY);
+
+const iframeUrl = METABASE_SITE_URL + "/embed/dashboard/" + token +
+  "#bordered=true&titled=true";
+    </script>
+</head>
+<body>
+    
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Blink Liveness Demo</title>
+  <style>
+    body { font-family: Arial, sans-serif; display:flex; gap:16px; padding:16px; }
+    video, canvas { border:1px solid #ccc; border-radius:8px; }
+    #status { margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div>
+    <video id="video" width="480" height="360" autoplay muted playsinline></video>
+    <div id="status">Loading models...</div>
+  </div>
+  <canvas id="overlay" width="480" height="360"></canvas>
+
+  <!-- face-api.js CDN -->
+  <script src="https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script>
+    const video = document.getElementById('video');
+    const overlay = document.getElementById('overlay');
+    const ctx = overlay.getContext('2d');
+    const status = document.getElementById('status');
+
+    // Parameters for blink detection (common heuristics)
+    const EAR_THRESHOLD = 0.25;      // below this -> eye considered closed (tune for your camera)
+    const EAR_CONSEC_FRAMES = 2;     // number of consecutive frames EAR must be below threshold to count a blink
+    const REQUIRED_BLINKS = 1;       // how many blinks to classify as "live"
+    const CHECK_TIME_WINDOW_MS = 15000; // time window to complete the liveness challenge
+
+    let blinkCount = 0;
+    let consecFrames = 0;
+    let startTime = Date.now();
+
+    // utility: distance between two points
+    function dist(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      return Math.hypot(dx, dy);
+    }
+
+    // compute Eye Aspect Ratio given 6 landmarks for an eye (p1..p6)
+    // EAR = (||p2-p6|| + ||p3-p5||) / (2 * ||p1-p4||)
+    function eyeAspectRatio(eye) {
+      // eye is array of 6 points: [p1, p2, p3, p4, p5, p6]
+      const A = dist(eye[1], eye[5]); // p2-p6
+      const B = dist(eye[2], eye[4]); // p3-p5
+      const C = dist(eye[0], eye[3]); // p1-p4
+      // avoid division by zero
+      if (C === 0) return 0;
+      return (A + B) / (2.0 * C);
+    }
+
+    async function setup() {
+      // load models (tiny_face_detector + face_landmark_68)
+      const MODEL_URL = '/models'
+      await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+      await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
+
+      status.textContent = 'Starting camera...';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        status.textContent = 'Show your face and blink once';
+        runLoop();
+      } catch (err) {
+        status.textContent = 'Camera access denied or not available: ' + err.message;
+        console.error(err);
+      }
+    }
+
+    async function runLoop() {
+      const displaySize = { width: video.videoWidth, height: video.videoHeight };
+      overlay.width = displaySize.width;
+      overlay.height = displaySize.height;
+
+      const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
+
+      async function frame() {
+        // stop checking after window expires
+        if (Date.now() - startTime > CHECK_TIME_WINDOW_MS) {
+          status.textContent = `Time expired. Detected blinks: ${blinkCount}. Try again.`;
+          return;
+        }
+
+        const result = await faceapi.detectSingleFace(video, options).withFaceLandmarks(true);
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+        if (result) {
+          const resized = faceapi.resizeResults(result, displaySize);
+          // draw bounding box and landmarks (optional)
+          faceapi.draw.drawDetections(overlay, resized);
+          faceapi.draw.drawFaceLandmarks(overlay, resized);
+
+          const landmarks = resized.landmarks;
+          const leftEye = landmarks.getLeftEye();   // 6 points
+          const rightEye = landmarks.getRightEye(); // 6 points
+
+          const leftEAR = eyeAspectRatio(leftEye);
+          const rightEAR = eyeAspectRatio(rightEye);
+          const ear = (leftEAR + rightEAR) / 2.0;
+
+          // Blink logic
+          if (ear < EAR_THRESHOLD) {
+            consecFrames++;
+          } else {
+            if (consecFrames >= EAR_CONSEC_FRAMES) {
+              blinkCount++;
+              console.log('blink detected, total:', blinkCount);
+            }
+            consecFrames = 0;
+          }
+
+          // UI feedback
+          ctx.fillStyle = 'white';
+          ctx.font = '16px Arial';
+          ctx.fillText(`EAR: ${ear.toFixed(3)}  Blinks: ${blinkCount}`, 10, 20);
+
+          // success condition
+          if (blinkCount >= REQUIRED_BLINKS) {
+            status.textContent = 'Liveness confirmed ✅';
+            // Optionally capture a frame and send to server for face verification
+            // const imageBlob = await captureFrame();
+            return; // stop
+          }
+        } else {
+          ctx.fillStyle = 'white';
+          ctx.font = '16px Arial';
+          ctx.fillText('No face detected', 10, 20);
+        }
+
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    }
+
+    // optional: capture current frame (as a blob) to send to server
+    function captureFrame() {
+      return new Promise((resolve) => {
+        const tmp = document.createElement('canvas');
+        tmp.width = video.videoWidth;
+        tmp.height = video.videoHeight;
+        tmp.getContext('2d').drawImage(video, 0, 0);
+        tmp.toBlob((b) => resolve(b), 'image/jpeg', 0.9);
+      });
+    }
+
+    setup();
+  </script>
+</body>
+</html>
